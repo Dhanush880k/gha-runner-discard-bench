@@ -17,3 +17,7 @@ gh workflow run discard-bench
 ```
 
 The run summary shows the comparison table and the machines the jobs landed on. The raw rows are in the `all-results` artifact.
+
+## Results
+
+- [2026-12-12](results/2026-12-12.md)
