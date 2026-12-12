@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 Row = dict[str, str]
-MACHINE = ("label", "image_version", "kernel", "vendor", "vm_size", "cpu", "cpus", "mem_gib", "disk", "disk_model", "disk_rotational")
+MACHINE = ("label", "image_version", "kernel", "vendor", "vm_size", "cpu", "cpus", "mem_gib", "disk", "disk_model", "disk_rotational", "discard_max_bytes")
 
 
 def load(root: Path) -> list[Row]:
@@ -86,7 +86,7 @@ def machines(rows: list[Row]) -> None:
     print("### Machines")
     print()
     table(
-        ["runner", "image", "kernel", "host", "VM size", "CPU", "vCPU", "GiB", "root disk", "disk model", "rotational", "jobs"],
+        ["runner", "image", "kernel", "host", "VM size", "CPU", "vCPU", "GiB", "root disk", "disk model", "rotational", "discard max bytes", "jobs"],
         [[*machine, str(count)] for machine, count in sorted(counts.items())],
     )
 

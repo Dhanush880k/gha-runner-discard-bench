@@ -86,7 +86,28 @@ esac
 cpu_model="$(lscpu | sed --quiet 's/^Model name:[[:space:]]*//p' | head -n 1 | or_unknown)"
 cpus="$(nproc)"
 mem_gib="$(awk '/^MemTotal:/ { printf "%.0f", $2 / 1048576 }' /proc/meminfo)"
-disk_model="$(read_file "$disk_sys/device/model" | or_unknown)"
+describe_disk() {
+    local sys="$1" model
+    if [[ -e "$sys/partition" ]]; then sys="$(dirname "$sys")"; fi
+    model="$(read_file "$sys/device/model" | one_line)"
+    printf '%s' "$(basename "$sys")${model:+ ($model)}"
+}
+
+backing_disks() {
+    local slave described=""
+    for slave in "$disk_sys"/slaves/*; do
+        [[ -e "$slave" ]] || continue
+        described+="${described:+ + }$(describe_disk "$(readlink -f "$slave")")"
+    done
+    printf '%s' "$described"
+}
+
+if [[ -n "$(backing_disks)" ]]; then
+    disk_model="device-mapper on $(backing_disks)"
+else
+    disk_model="$(read_file "$disk_sys/device/model" | or_unknown)"
+fi
+discard_max_bytes="$(read_file "$disk_sys/queue/discard_max_bytes" | or_unknown)"
 disk_rotational="$(read_file "$disk_sys/queue/rotational" | or_unknown)"
 
 now_us() {
@@ -176,10 +197,10 @@ measure_delete() {
         exit 1
     fi
 
-    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
         "$label" "${ImageOS:-unknown}" "${ImageVersion:-unknown}" "$(uname -m)" \
         "$vendor" "$vm_size" "$cpu_model" "$cpus" "$mem_gib" \
-        "$disk_name" "$disk_model" "$disk_rotational" "$(uname -r)" \
+        "$disk_name" "$disk_model" "$disk_rotational" "$discard_max_bytes" "$(uname -r)" \
         "$job_mode" "$rep" "$workload" "$round" "$state" \
         "$(seconds "$((t1 - t0))")" "$(seconds "$((t2 - t1))")" "$(seconds "$drain_us")" \
         "$(($(discard_ios) - ios_before))" \
@@ -226,7 +247,8 @@ print_environment() {
     echo "host=$vendor product=$(read_file /sys/class/dmi/id/product_name | or_unknown) vm_size=$vm_size"
     echo "cpu=$cpu_model cpus=$cpus mem_gib=$mem_gib"
     echo "os_disk=$os_disk"
-    echo "root_disk=$disk_name model=$disk_model rotational=$disk_rotational"
+    echo "root_disk=$disk_name model=$disk_model rotational=$disk_rotational discard_max_bytes=$discard_max_bytes"
+    sudo dmsetup table 2>/dev/null || true
     lsblk --output NAME,TYPE,SIZE,FSTYPE,MOUNTPOINT,TRAN,ROTA,MODEL,VENDOR,SCHED,DISC-GRAN,DISC-MAX || true
     for attribute in rotational scheduler nr_requests discard_granularity discard_max_bytes discard_max_hw_bytes write_cache; do
         echo "$disk_name queue/$attribute=$(cat "$disk_sys/queue/$attribute" 2>/dev/null || echo n/a)"
@@ -245,14 +267,14 @@ print_environment() {
         {
             echo "- runner: \`$label\` image \`${ImageOS:-unknown}\` \`${ImageVersion:-unknown}\` kernel \`$(uname -r)\`"
             echo "- machine: $vendor \`$vm_size\`, $cpu_model, $cpus vCPU, $mem_gib GiB"
-            echo "- root disk: \`$disk_name\` model \`$disk_model\` rotational \`$disk_rotational\` os_disk \`$os_disk\`"
+            echo "- root disk: \`$disk_name\` model \`$disk_model\` rotational \`$disk_rotational\` discard_max_bytes \`$discard_max_bytes\` os_disk \`$os_disk\`"
             echo "- root mount: \`$(findmnt --noheadings --first-only --output OPTIONS --target /)\`"
         } >>"$GITHUB_STEP_SUMMARY"
     fi
 }
 
 if [[ ! -s "$results" ]]; then
-    printf 'label\timage\timage_version\tarch\tvendor\tvm_size\tcpu\tcpus\tmem_gib\tdisk\tdisk_model\tdisk_rotational\tkernel\tjob_mode\trep\tworkload\tround\tdiscard\trm_s\tsync_s\tdrain_s\tdiscard_ios\tdiscard_mib\tdiscard_ticks_ms\tfreed_mib\n' >"$results"
+    printf 'label\timage\timage_version\tarch\tvendor\tvm_size\tcpu\tcpus\tmem_gib\tdisk\tdisk_model\tdisk_rotational\tdiscard_max_bytes\tkernel\tjob_mode\trep\tworkload\tround\tdiscard\trm_s\tsync_s\tdrain_s\tdiscard_ios\tdiscard_mib\tdiscard_ticks_ms\tfreed_mib\n' >"$results"
 fi
 
 print_environment
