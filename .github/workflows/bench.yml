@@ -1,0 +1,66 @@
+name: discard-bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      runners:
+        description: JSON list of runner labels
+        default: '["ubuntu-22.04","ubuntu-24.04","ubuntu-26.04","ubuntu-22.04-arm","ubuntu-24.04-arm","ubuntu-26.04-arm"]'
+      reps:
+        description: JSON list of repetition numbers, one fresh VM per runner, mode and repetition
+        default: "[1,2,3,4,5]"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.runners) }}
+        mode: [default, nodiscard]
+        rep: ${{ fromJSON(inputs.reps) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      BENCH_LABEL: ${{ matrix.os }}
+      BENCH_MODE: ${{ matrix.mode }}
+      BENCH_REP: ${{ matrix.rep }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run benchmark
+        run: ./bench.sh "$BENCH_MODE" results.tsv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.mode }}-${{ matrix.rep }}
+          path: results.tsv
+          if-no-files-found: warn
+
+  summarize:
+    needs: bench
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: results-*
+          path: results
+      - name: Summarize
+        run: python3 summarize.py results | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Merge raw rows
+        run: |
+          first="$(find results -name results.tsv | sort | head -n 1)"
+          head -n 1 "$first" > all-results.tsv
+          find results -name results.tsv | sort | xargs -I{} tail -n +2 {} >> all-results.tsv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: all-results
+          path: all-results.tsv
