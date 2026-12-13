@@ -12,8 +12,16 @@ For every delete it records the `rm -rf` time, the following `sync` time, how lo
 
 ## Run
 
+Fork the repository, enable Actions on the fork, then:
+
 ```bash
-gh workflow run discard-bench
+gh workflow run discard-bench --repo <owner>/gha-runner-discard-bench
+```
+
+The default inputs start 60 benchmark jobs (6 runner labels × 2 modes × 5 repetitions). For a quick check, narrow them to 4 jobs:
+
+```bash
+gh workflow run discard-bench --repo <owner>/gha-runner-discard-bench -f runners='["ubuntu-22.04"]' -f reps='[1,2]'
 ```
 
 The run summary shows the comparison table and the machines the jobs landed on. The raw rows are in the `all-results` artifact.
