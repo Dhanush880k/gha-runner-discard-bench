@@ -50,12 +50,15 @@ jobs:
           echo "mounted: $(findmnt -no OPTIONS /)"
           echo "fstab:   $(findmnt -sno OPTIONS /)"
           cat /etc/fstab
+          superblock="$(sudo tune2fs -l "$(findmnt -no SOURCE /)" | grep -i 'default mount options' || echo 'Default mount options: not readable')"
+          echo "superblock: ${superblock}"
           {
             echo "### ${CHECK_LABEL} (image ${ImageVersion}, host ${vendor})"
             echo
             echo "- change under test: \`$(git -C runner-images rev-parse HEAD)\`"
             echo "- as shipped, mounted: \`$(findmnt -no OPTIONS /)\`"
             echo "- as shipped, fstab: \`$(findmnt -sno OPTIONS /)\`"
+            echo "- superblock: \`${superblock}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run the repository tests on the image as shipped
