@@ -44,3 +44,4 @@ It does not build an image or reboot the runner.
 ## Results
 
 - [2026-12-12](results/2026-12-12.md)
+- [2026-12-14, Azure VM check of the `/etc/fstab` change](results/2026-12-14-azure-vm.md)
