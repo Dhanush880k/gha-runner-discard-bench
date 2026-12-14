@@ -8,7 +8,7 @@ on:
         default: rarandeyo/runner-images
       ref:
         description: Commit in that repository
-        default: 5b2bad08632b199c6d288054baff75889128855f
+        default: 9d2ca42bdf73e147a78da4b2c020d0a4bfa8d147
       runners:
         description: JSON list of runner labels
         default: '["ubuntu-22.04","ubuntu-24.04","ubuntu-26.04","ubuntu-22.04-arm","ubuntu-24.04-arm","ubuntu-26.04-arm"]'
@@ -94,7 +94,7 @@ jobs:
 
       - name: Apply the /etc/fstab change from the build script
         run: |
-          command="$(awk '/^sed -i -E .*\{$/,/^\}. \/etc\/fstab$/' "$BUILD_SCRIPT")"
+          command="$(grep -E '^sed -i -E .*discard.* /etc/fstab$' "$BUILD_SCRIPT" || true)"
           if [[ -z "$command" ]]; then
             echo "the sed command was not found in ${BUILD_SCRIPT}"
             exit 1
