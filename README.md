@@ -26,6 +26,21 @@ gh workflow run discard-bench --repo <owner>/gha-runner-discard-bench -f runners
 
 The run summary shows the comparison table and the machines the jobs landed on. The raw rows are in the `all-results` artifact.
 
+## Checking the image change
+
+The `fstab-check` workflow takes the `/etc/fstab` edit from a runner-images commit and tries it on fresh runners, one job per runner label:
+
+1. runs that commit's `Root filesystem performance options` tests on the image as shipped
+2. repeats the boot-time remount (`systemd-remount-fs`) from a `nodiscard` mount, first with `/etc/fstab` as shipped and then with the edit applied
+3. re-runs the cloud-init `mounts` module and checks that the root entry stays as edited
+4. runs the tests again
+
+```bash
+gh workflow run fstab-check --repo <owner>/gha-runner-discard-bench -f repository=<owner>/runner-images -f ref=<commit>
+```
+
+It does not build an image or reboot the runner.
+
 ## Results
 
 - [2026-12-12](results/2026-12-12.md)

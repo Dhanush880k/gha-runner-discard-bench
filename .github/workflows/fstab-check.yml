@@ -1,0 +1,156 @@
+name: fstab-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: runner-images repository that holds the change
+        default: rarandeyo/runner-images
+      ref:
+        description: Commit in that repository
+        default: 5b2bad08632b199c6d288054baff75889128855f
+      runners:
+        description: JSON list of runner labels
+        default: '["ubuntu-22.04","ubuntu-24.04","ubuntu-26.04","ubuntu-22.04-arm","ubuntu-24.04-arm","ubuntu-26.04-arm"]'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.runners) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      CHECK_LABEL: ${{ matrix.os }}
+      BUILD_SCRIPT: runner-images/images/ubuntu/scripts/build/configure-environment.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          path: runner-images
+          persist-credentials: false
+          sparse-checkout: images/ubuntu/scripts
+
+      - name: Show the image, the root mount and /etc/fstab
+        run: |
+          vendor="$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null || echo unknown)"
+          echo "image: ${ImageOS} ${ImageVersion}"
+          echo "host: ${vendor}"
+          uname -rm
+          cloud-init --version
+          echo "mounted: $(findmnt -no OPTIONS /)"
+          echo "fstab:   $(findmnt -sno OPTIONS /)"
+          cat /etc/fstab
+          {
+            echo "### ${CHECK_LABEL} (image ${ImageVersion}, host ${vendor})"
+            echo
+            echo "- change under test: \`$(git -C runner-images rev-parse HEAD)\`"
+            echo "- as shipped, mounted: \`$(findmnt -no OPTIONS /)\`"
+            echo "- as shipped, fstab: \`$(findmnt -sno OPTIONS /)\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run the repository tests on the image as shipped
+        shell: pwsh
+        env:
+          EXPECT_PASSED: 3
+          EXPECT_FAILED: 1
+          STAGE: as shipped
+        run: |
+          Import-Module Pester
+          Import-Module ./runner-images/images/ubuntu/scripts/helpers/Common.Helpers.psm1 -DisableNameChecking
+          $configuration = [PesterConfiguration] @{
+              Run    = @{ Path = "./runner-images/images/ubuntu/scripts/tests/System.Tests.ps1"; PassThru = $true }
+              Filter = @{ FullName = "Root filesystem performance options*" }
+              Output = @{ Verbosity = "Detailed"; RenderMode = "Plaintext" }
+          }
+          $results = Invoke-Pester -Configuration $configuration
+          "- tests, $($env:STAGE): $($results.PassedCount) passed, $($results.FailedCount) failed" >> $env:GITHUB_STEP_SUMMARY
+          if ($results.PassedCount -ne [int] $env:EXPECT_PASSED -or $results.FailedCount -ne [int] $env:EXPECT_FAILED) {
+              exit 1
+          }
+
+      - name: Repeat the boot-time remount with /etc/fstab as shipped
+        run: |
+          sudo mount -o remount,nodiscard /
+          echo "after remount,nodiscard:  $(findmnt -no OPTIONS /)"
+          sudo systemctl restart systemd-remount-fs.service
+          options="$(findmnt -no OPTIONS /)"
+          echo "after systemd-remount-fs: ${options}"
+          echo "- boot-time remount, fstab as shipped: \`${options}\`" >> "$GITHUB_STEP_SUMMARY"
+          if ! tr ',' '\n' <<< "$options" | grep -qx discard; then
+            echo "expected discard to come back from /etc/fstab"
+            exit 1
+          fi
+
+      - name: Apply the /etc/fstab change from the build script
+        run: |
+          command="$(awk '/^sed -i -E .*\{$/,/^\}. \/etc\/fstab$/' "$BUILD_SCRIPT")"
+          if [[ -z "$command" ]]; then
+            echo "the sed command was not found in ${BUILD_SCRIPT}"
+            exit 1
+          fi
+          printf '%s\n' "$command"
+          cp /etc/fstab "$RUNNER_TEMP/fstab.shipped"
+          sudo bash -ec "$command"
+          diff "$RUNNER_TEMP/fstab.shipped" /etc/fstab || true
+          options="$(findmnt -sno OPTIONS /)"
+          echo "- fstab after the change: \`${options}\`" >> "$GITHUB_STEP_SUMMARY"
+          if tr ',' '\n' <<< "$options" | grep -qx discard; then
+            echo "discard is still in the root entry"
+            exit 1
+          fi
+
+      - name: Re-run the cloud-init mounts module
+        run: |
+          stat --format 'fstab modified: %y' /etc/fstab
+          sudo cloud-init single --name mounts --frequency always
+          stat --format 'fstab modified: %y' /etc/fstab
+          cat /etc/fstab
+          options="$(findmnt -sno OPTIONS /)"
+          echo "- fstab after cloud-init mounts: \`${options}\`" >> "$GITHUB_STEP_SUMMARY"
+          if tr ',' '\n' <<< "$options" | grep -qx discard; then
+            echo "cloud-init put discard back into the root entry"
+            exit 1
+          fi
+
+      - name: Repeat the boot-time remount with the changed /etc/fstab
+        run: |
+          sudo mount -o remount,nodiscard /
+          echo "after remount,nodiscard:  $(findmnt -no OPTIONS /)"
+          sudo systemctl restart systemd-remount-fs.service
+          options="$(findmnt -no OPTIONS /)"
+          echo "after systemd-remount-fs: ${options}"
+          echo "- boot-time remount, changed fstab: \`${options}\`" >> "$GITHUB_STEP_SUMMARY"
+          if tr ',' '\n' <<< "$options" | grep -qx discard; then
+            echo "discard came back although /etc/fstab no longer has it"
+            exit 1
+          fi
+
+      - name: Run the repository tests after the change
+        shell: pwsh
+        env:
+          EXPECT_PASSED: 4
+          EXPECT_FAILED: 0
+          STAGE: after the change
+        run: |
+          Import-Module Pester
+          Import-Module ./runner-images/images/ubuntu/scripts/helpers/Common.Helpers.psm1 -DisableNameChecking
+          $configuration = [PesterConfiguration] @{
+              Run    = @{ Path = "./runner-images/images/ubuntu/scripts/tests/System.Tests.ps1"; PassThru = $true }
+              Filter = @{ FullName = "Root filesystem performance options*" }
+              Output = @{ Verbosity = "Detailed"; RenderMode = "Plaintext" }
+          }
+          $results = Invoke-Pester -Configuration $configuration
+          "- tests, $($env:STAGE): $($results.PassedCount) passed, $($results.FailedCount) failed" >> $env:GITHUB_STEP_SUMMARY
+          if ($results.PassedCount -ne [int] $env:EXPECT_PASSED -or $results.FailedCount -ne [int] $env:EXPECT_FAILED) {
+              exit 1
+          }
